@@ -1,10 +1,16 @@
 // Bump VERSION on every publish, or installed copies keep the old files.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'songbook-' + VERSION;
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
+  'js/app.js', 'js/parser.js', 'js/chords.js', 'js/player.js', 'js/store.js', 'js/carols.js',
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
+  e.waitUntil((async () => {
+    // v1 was a bare test page with no Update button, so replace it straight away.
+    if ((await caches.keys()).includes('songbook-v1')) self.skipWaiting();
+    await (await caches.open(CACHE)).addAll(FILES.map((f) => new Request(f, { cache: 'reload' })));
+  })());
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {

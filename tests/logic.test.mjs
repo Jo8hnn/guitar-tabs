@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isChord, transposeChord as tr, simplifyChord, voicings, keyUsesFlats, parseChord } from '../js/chords.js';
+import { importText, parseBody, toWords, toChordPro, isChordLine } from '../js/parser.js';
+import { makeBackup, readBackup, mergeNewer } from '../js/store.js';
+
+test('recognises chords, not words', () => {
+  for (const c of ['A', 'Am', 'F#m7', 'Bb', 'Cmaj7', 'G/B', 'Dsus4', 'E7#9', 'Bm7b5', 'Cadd9', 'A7sus4', 'F#dim', 'C6/9', 'Gm(maj7)', 'Caug']) assert.ok(isChord(c), c);
+  for (const w of ['Be', 'Add', 'Hello', 'Dad', 'Am I', 'Go', 'Bed', 'Face', '']) assert.ok(!isChord(w), w);
+  assert.ok(!isChordLine('A Bad Day'));
+  assert.ok(isChordLine('| G  D/F# | Em  C | x2'));
+});
+test('transposes sharps, flats and slash chords', () => {
+  assert.equal(tr('G', 2), 'A');
+  assert.equal(tr('Bb', 2, true), 'C');
+  assert.equal(tr('D/F#', 1, true), 'Eb/G');
+  assert.equal(tr('F#m7', -2), 'Em7');
+  assert.equal(tr('C', -1), 'B');
+  assert.equal(tr('Bm7b5', 1, true), 'Cm7b5');
+  for (let i = -11; i < 12; i++) assert.equal(tr(tr('C#m7/G#', i), -i), 'C#m7/G#');
+  assert.ok(keyUsesFlats('Dm') && keyUsesFlats('F') && !keyUsesFlats('Em') && !keyUsesFlats('A'));
+});
+test('simplifies', () => {
+  assert.deepEqual(['Cmaj7', 'Am7', 'D/F#', 'G7sus4', 'Bbm9', 'F#dim7'].map(simplifyChord), ['C', 'Am', 'D', 'G', 'Bbm', 'F#dim']);
+});
+test('every fingering contains only notes of its chord', () => {
+  const T = [4, 9, 2, 7, 11, 4];
+  const I = { '': [0, 4, 7], m: [0, 3, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], sus4: [0, 5, 7], sus2: [0, 2, 7], '7sus4': [0, 5, 7, 10], 6: [0, 4, 7, 9], m6: [0, 3, 7, 9], dim: [0, 3, 6], dim7: [0, 3, 6, 9], m7b5: [0, 3, 6, 10], aug: [0, 4, 8], 5: [0, 7], add9: [0, 2, 4, 7] };
+  const names = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+  const slash = ['C/G', 'C/E', 'C/B', 'D/F#', 'D/A', 'G/B', 'G/D', 'G/F#', 'A/E', 'A/C#', 'E/G#', 'Am/G', 'Am/E', 'Em/D', 'F/C', 'F/A', 'Dm/F'];
+  for (const name of [...names.flatMap((n) => Object.keys(I).map((q) => n + q)), ...slash]) {
+    const p = parseChord(name), { voicings: vs } = voicings(name);
+    assert.ok(vs.length, 'no shape for ' + name);
+    const ok = new Set(I[p.quality].map((x) => (x + p.root) % 12));
+    if (p.bass !== null) ok.add(p.bass);
+    for (const v of vs) {
+      const notes = v.map((f, i) => (f < 0 ? null : (T[i] + f) % 12)).filter((x) => x !== null);
+      for (const n of notes) assert.ok(ok.has(n), `${name} ${v} has wrong note ${n}`);
+      assert.ok(notes.includes(p.root), `${name} ${v} lacks root`);
+      if (p.bass !== null) assert.equal(notes[0], p.bass, `${name} ${v} bass`);
+      const u = v.filter((f) => f > 0);
+      if (u.length) assert.ok(Math.max(...u) - Math.min(...u) <= 3 || Math.max(...u) <= 4, `${name} ${v} too wide`);
+    }
+  }
+  assert.equal(voicings('C9').shownAs, 'C7');
+});
+test('imports chords over lyrics', () => {
+  const s = importText('Capo 2\n[Verse 1]\nG       D/F#  Em\nPaper   boats  drift\n\nChorus:\nC  G\n\nplain line');
+  assert.equal(s.capo, 2);
+  assert.equal(s.key, 'G');
+  assert.equal(s.body, '[Verse 1]\n[G]Paper   [D/F#]boats [Em] drift\n\n[Chorus]\n[C] [G]\n\nplain line');
+});
+test('chords past the end of the lyric are kept', () => {
+  assert.equal(importText('C        G\nHi').body, '[C]Hi       [G]');
+});
+test('imports ChordPro and site markup', () => {
+  const s = importText('{title: Boat}\n{artist: Me}\n{key: F}\n{soc}\n[F]Row [Bb/D]on\n{eoc}');
+  assert.deepEqual([s.title, s.artist, s.key], ['Boat', 'Me', 'F']);
+  assert.equal(s.body, '[Chorus]\n[F]Row [Bb/D]on');
+  assert.equal(importText('[tab][ch]G[/ch]    [ch]C[/ch]\nHere we[/tab]').body, '[G]Here [C]we');
+});
+test('keeps tab blocks exactly', () => {
+  const tab = ['e|--0--3--|', 'B|--1--0--|', 'G|--0--0--|', 'D|--2--0--|', 'A|--3--2--|', 'E|-----3--|'].join('\n');
+  const b = importText('[Intro]\n' + tab + '\nG\nHey');
+  assert.equal(parseBody(b.body).find((x) => x.type === 'tab').text, tab);
+  assert.ok(b.body.endsWith('[G]Hey'));
+});
+test('re-importing the canonical form changes nothing', () => {
+  const s = { title: 'T', artist: 'A', key: 'Bb', capo: 3, tempo: 90, body: '[Verse]\n[Bb]One [Eb/G]two\n(softly)\n{sot}\ne|--0--1--|\n{eot}\n[Bb] [F]\nend' };
+  assert.deepEqual(importText(toChordPro(s)), s);
+});
+test('words keep chords in the middle', () => {
+  const [l] = parseBody('[G]Hal[C]lo you[D]');
+  assert.deepEqual(toWords(l.segs), [[{ chord: 'G', text: 'Hal' }, { chord: 'C', text: 'lo' }], [{ chord: null, text: 'you' }, { chord: 'D', text: '' }]]);
+});
+test('backup round trip and merge', () => {
+  const songs = [{ id: 'a', title: 'X', artist: '', key: 'G', body: '[G]é "q"\nz', capo: 0, tempo: 0, transpose: -2, speed: 12.5, updated: 5, fav: true }];
+  const sets = [{ id: 's', name: 'Gig', songs: ['a'], updated: 1 }];
+  assert.deepEqual(readBackup(makeBackup(songs, sets)), { songs, sets });
+  assert.throws(() => readBackup('hello'));
+  assert.throws(() => readBackup('{"songs":[]}'));
+  assert.equal(mergeNewer(songs, [{ id: 'a', updated: 4 }, { id: 'b' }]).length, 1);
+  assert.equal(mergeNewer(songs, [{ id: 'a', updated: 6 }]).length, 1);
+});
+
+import { CAROLS } from '../js/carols.js';
+test('carols parse cleanly', () => {
+  assert.equal(new Set(CAROLS.map((c) => c.id)).size, CAROLS.length);
+  for (const c of CAROLS) {
+    assert.equal(importText(c.body).body, c.body, c.title);
+    assert.ok(isChord(c.key));
+    for (const l of parseBody(c.body)) if (l.type === 'line') for (const s of l.segs) assert.ok(!/[\[\]]/.test(s.text), c.title + ': ' + s.text);
+  }
+});
