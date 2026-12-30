@@ -5,6 +5,7 @@ import { transposeChord, simplifyChord, keyUsesFlats, voicings, chordSvg, isChor
 import { createScroller, keepAwake, canKeepAwake } from './player.js';
 import { createMetronome, tapTempo, startTuner, nearestString, STRINGS } from './tools.js';
 
+const VERSION = 9; // keep the same as in sw.js; a test checks it
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const icon = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -17,6 +18,7 @@ const I = {
   sliders: icon('M4 8h8M18 8h2M4 16h2M12 16h8M15 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6M9 13.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6'),
   tuner: icon('M8 3v6a4 4 0 0 0 8 0V3M12 13v8'), metronome: icon('M9 4h6l3.5 16h-13zM12 15l6-9'), save: icon('M12 15V4M8 8l4-4 4 4M5 14v5h14v-5'), open: icon('M12 4v11M8 11l4 4 4-4M5 14v5h14v-5'),
   sun: icon('M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1'), moon: icon('M19.5 14A8 8 0 0 1 10 4.5a8 8 0 1 0 9.5 9.5z'),
+  refresh: icon('M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15'), info: icon('M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 11.5v4.5M12 8.2v.01'),
   print: icon('M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z'), edit: icon('M4 20l1-4L16 5l3 3L8 19zM14 7l3 3'), bin: icon('M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13')
 };
 let songs = [], sets = [], cleanup = null, updateReady = null, offline = 'saving';
@@ -219,7 +221,7 @@ function showOffline() {
   const el = document.getElementById('offline');
   if (!el) return;
   el.className = 'status ' + offline;
-  el.textContent = { saving: 'Saving the app for offline use…', ready: 'Ready to use offline', failed: 'Not saved for offline use yet. Connect to the internet and reopen the app.' }[offline];
+  el.textContent = { saving: 'Saving the app for offline use…', ready: `Ready to use offline, version ${VERSION}`, failed: 'Not saved for offline use yet. Connect to the internet and reopen the app.' }[offline];
 }
 
 function backupMenu() {
@@ -228,8 +230,47 @@ function backupMenu() {
     { label: 'Metronome', icon: I.metronome, run: () => { const m = createMetronome(flash); return metronomeSheet(m).then(() => m.stop()); } },
     { label: 'Export all songs and setlists', icon: I.save, direct: true, run: exportAll },
     { label: 'Import a backup file', icon: I.open, direct: true, run: importFile },
-    { label: prefs.theme === 'dark' ? 'Use light colours' : 'Use dark colours', icon: prefs.theme === 'dark' ? I.sun : I.moon, run: () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); } }
+    { label: prefs.theme === 'dark' ? 'Use light colours' : 'Use dark colours', icon: prefs.theme === 'dark' ? I.sun : I.moon, run: () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); } },
+    { label: 'Refresh to update', icon: I.refresh, run: refreshToUpdate },
+    { label: `Site version ${VERSION}`, icon: I.info, run: showVersion }
   ]);
+}
+
+/** The version on the website now, or 0 when it can't be reached. */
+async function latestVersion() {
+  try {
+    const r = await fetch('sw.js', { cache: 'no-store' });
+    return r.ok ? +(/VERSION = 'v(\d+)'/.exec(await r.text())?.[1] || 0) : 0;
+  } catch { return 0; }
+}
+async function showVersion() {
+  const latest = await latestVersion(), old = latest > VERSION;
+  const go = await dialog(`<h2>${old ? 'An update is available' : latest ? 'You’re on the latest version' : 'Couldn’t check for updates'}</h2>
+    <p>This device: version ${VERSION}<br>Website: ${latest ? 'version ' + latest : 'can’t be reached without internet'}</p>
+    <div class="acts"><button data-no>Close</button>${old ? '<button class="main" data-yes>Refresh to update</button>' : ''}</div>`, (d, close) => {
+    d.querySelector('[data-no]').onclick = () => close();
+    d.querySelector('[data-yes]')?.addEventListener('click', () => close(true));
+  });
+  if (go) refreshToUpdate();
+}
+let wantUpdate = false;
+async function refreshToUpdate() {
+  toast('Checking for updates…');
+  const latest = await latestVersion();
+  if (!latest) return toast(`Can’t check without internet. You’re on version ${VERSION}.`);
+  if (latest <= VERSION) return toast(`You’re on the latest version (${VERSION})`);
+  toast(`Updating to version ${latest}…`);
+  wantUpdate = true; // the page reloads by itself once every file of the new version is saved
+  const stuck = () => { wantUpdate = false; toast('The update didn’t finish. Your app still works; try again on better internet.'); };
+  try {
+    if (updateReady) return updateReady.postMessage('update');
+    const reg = await navigator.serviceWorker?.getRegistration();
+    if (!reg) return location.reload();
+    await reg.update();
+    if (reg.waiting) { updateReady = reg.waiting; return reg.waiting.postMessage('update'); }
+    if (!reg.installing) return location.reload();
+    setTimeout(stuck, 30000);
+  } catch (e) { console.warn(e); stuck(); }
 }
 async function exportAll() {
   const name = `songbook-backup-${new Date().toLocaleDateString('en-CA')}.json`;
@@ -625,7 +666,7 @@ async function start() {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
-    const ready = (w) => { updateReady = w; if (!/^#\/(song|new|edit|set)/.test(location.hash) && !document.querySelector('dialog')) route(); };
+    const ready = (w) => { updateReady = w; if (wantUpdate) return w.postMessage('update'); if (!/^#\/(song|new|edit|set)/.test(location.hash) && !document.querySelector('dialog')) route(); };
     if (reg.waiting && navigator.serviceWorker.controller) ready(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;

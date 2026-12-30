@@ -147,3 +147,9 @@ test('Arabic: songs saved by the old version are repaired', () => {
   assert.equal(repairRtl(old), importText('Em' + ' '.repeat(11) + 'Bm\n' + lyric).body);
   assert.equal(repairRtl('[G]Hello [C]you\n[Verse]'), '[G]Hello [C]you\n[Verse]');
 });
+
+test('the version shown in the app is the version being published', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+  assert.equal(/const VERSION = (\d+)/.exec(read('js/app.js'))[1], /VERSION = 'v(\d+)'/.exec(read('sw.js'))[1]);
+});
