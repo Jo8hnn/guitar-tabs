@@ -155,6 +155,17 @@ function bodyHtml(body, name) {
   }
   return parts.map((p) => `<section class="part${p.cls}">${p.html}</section>`).join('');
 }
+/** When a long line wraps, a row left with no chords doesn't need the space for them. */
+function closeGaps(root) {
+  root.querySelectorAll('.bare').forEach((w) => w.classList.remove('bare'));
+  const bare = [];
+  for (const ln of root.querySelectorAll('.ln.has')) {
+    const rows = new Map();
+    for (const w of ln.children) { const y = w.offsetTop; if (!rows.has(y)) rows.set(y, []); rows.get(y).push(w); }
+    if (rows.size > 1) for (const row of rows.values()) if (!row.some((w) => w.querySelector('.ch'))) bare.push(...row);
+  }
+  bare.forEach((w) => w.classList.add('bare'));
+}
 const chordsIn = (s, name) => [...new Set([...s.body.matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].trim()).filter(isChord).map(name))];
 
 function showChord(name) {
@@ -334,9 +345,12 @@ function songView(id, setId, at) {
     wrap.innerHTML = (facts.length ? `<p class="facts">${facts.map((x) => `<span>${x}</span>`).join(' ')}</p>` : '') +
       (prefs.shapes && used.length ? `<div class="strip">${used.map((c) => { const v = voicings(c).voicings[0]; return `<button data-chord="${esc(c)}">${esc(c)}${v ? chordSvg(v, prefs.lefty) : ''}</button>`; }).join('')}</div>` : '') + bodyHtml(s.body, name) +
       (next ? `<button class="upnext" data-upnext>${tile(next)}<span class="x"><small>Up next</small><span dir="auto">${esc(next.title)}</span></span>${I.next}</button>` : '');
+    closeGaps(wrap);
   };
   draw();
-  let openMetronome;
+  let openMetronome, width = wrap.clientWidth;
+  const sized = new ResizeObserver(() => { if (wrap.clientWidth !== width) { width = wrap.clientWidth; closeGaps(wrap); } });
+  sized.observe(wrap);
   const play = app.querySelector('[data-play]');
   const sc = createScroller(pane, (on) => { play.classList.toggle('on', on); play.lastElementChild.textContent = on ? 'Pause' : 'Scroll'; });
   sc.setSpeed(s.speed);
@@ -393,7 +407,7 @@ function songView(id, setId, at) {
   document.addEventListener('click', release);
   range.addEventListener('pointerup', release);
   keepAwake(true);
-  cleanup = () => { sc.stop(); met.stop(); keepAwake(false); document.removeEventListener('keydown', keys); document.removeEventListener('click', release); };
+  cleanup = () => { sized.disconnect(); sc.stop(); met.stop(); keepAwake(false); document.removeEventListener('keydown', keys); document.removeEventListener('click', release); };
 }
 
 function displaySheet(s, draw) {
@@ -453,7 +467,7 @@ function editor(id) {
     // Chords on their own line only stay lined up left to right; [G]inline chords read better right to left.
     const v2 = f.body.value;
     f.body.dir = isRtl(v2) && !v2.split('\n').some(isChordLine) ? 'rtl' : 'ltr';
-    const r = read(); prev.innerHTML = r.body ? bodyHtml(r.body, (c) => c) : '<p class="note">Your song will show here as it will look when you play.</p>';
+    const r = read(); prev.innerHTML = r.body ? bodyHtml(r.body, (c) => c) : '<p class="note">Your song will show here as it will look when you play.</p>'; closeGaps(prev);
   };
   f.oninput = () => {
     dirty = true; draw();
