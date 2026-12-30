@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+*.songbook.json
+*backup*.json
