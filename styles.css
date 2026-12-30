@@ -73,8 +73,8 @@ input[type=range]:focus-visible { outline: 2px solid var(--key); outline-offset:
 /* Home screens */
 .scroll { flex: 1; min-width: 0; min-height: 0; overflow: hidden auto; -webkit-overflow-scrolling: touch; padding: 0 var(--r) calc(32px + var(--b)) var(--l); }
 .wrap { max-width: 720px; margin: 0 auto; }
-.home { padding-bottom: calc(112px + var(--b)); }
-.head { display: flex; align-items: center; gap: 4px; padding: calc(20px + var(--t)) 0 4px; }
+.home { margin-top: var(--t); padding-bottom: calc(112px + var(--b)); }
+.head { display: flex; align-items: center; gap: 4px; padding: 20px 0 4px; }
 .head h1 { flex: 1; min-width: 0; font-size: 34px; line-height: 1.15; font-weight: 700; letter-spacing: -.025em; }
 .head .main { margin-left: 4px; }
 .status { display: flex; align-items: center; gap: 6px; min-height: 24px; color: var(--soft); font-size: 15px; }
@@ -88,7 +88,7 @@ input[type=range]:focus-visible { outline: 2px solid var(--key); outline-offset:
 .nav a[aria-current] { background: var(--raised); color: var(--text); }
 .nav .brand { display: none; }
 
-.find { position: sticky; top: var(--t); z-index: 2; display: flex; gap: 8px; margin: 0 -4px; padding: 12px 4px; background: var(--bg); }
+.find { position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; margin: 0 -4px; padding: 12px 4px; background: var(--bg); }
 .field { position: relative; flex: 1; min-width: 0; }
 .field svg { position: absolute; left: 14px; top: 13px; color: var(--soft); pointer-events: none; }
 .field input { padding-left: 46px; border-radius: 24px; }
@@ -197,7 +197,7 @@ button.ch::after { content: ""; position: absolute; inset: -4px -6px; }
 .beat { width: 12px; height: 12px; border-radius: 50%; background: var(--text); opacity: .3; }
 
 /* Sheets */
-dialog { width: min(460px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 32px - var(--t)); overflow: hidden auto; border: 1px solid var(--line); border-radius: 28px; background: var(--bg); color: var(--text); padding: 24px; margin: auto auto calc(12px + var(--b)); box-shadow: 0 16px 48px var(--shade); }
+dialog { width: min(460px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px - var(--t) - var(--b)); overflow: hidden auto; border: 1px solid var(--line); border-radius: 28px; background: var(--bg); color: var(--text); padding: 24px; margin: auto auto calc(12px + var(--b)); box-shadow: 0 16px 48px var(--shade); }
 dialog::backdrop { background: rgb(0 0 0 / .55); }
 dialog.see::backdrop { background: rgb(0 0 0 / .25); }
 dialog[open] { animation: sheet .24s var(--out); }
@@ -211,6 +211,8 @@ dialog .acts { margin-top: 24px; }
 dialog .acts button { flex: 1; min-height: 50px; border-radius: 25px; }
 dialog .acts.stick { position: sticky; bottom: -24px; margin: 8px -24px -24px; padding: 12px 24px 24px; background: var(--bg); }
 button.quiet { background: none; }
+/* Keep the name box clear of the phone keyboard. */
+@media (max-width: 899px) { dialog:has(input[name=n]) { margin: calc(24px + var(--t)) auto auto; } }
 .step { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 6px 0; }
 .step > span { flex: 1; min-width: 0; font-weight: 550; line-height: 1.35; }
 .stepper { flex: none; display: flex; align-items: center; border-radius: 22px; background: var(--surface); }
@@ -278,7 +280,7 @@ button.quiet { background: none; }
   .dock { padding: 4px; } .play { height: 44px; }
   .nav a { display: flex; align-items: center; justify-content: center; height: 44px; gap: 8px; width: 116px; }
 }
-@media (min-width: 900px) {
+@media (min-width: 900px) and (min-height: 481px) {
   #app:has(> .nav) { flex-direction: row; }
   .nav { position: static; transform: none; flex: none; flex-direction: column; width: 232px; padding: 24px 12px; border: 0; border-right: 1px solid var(--line); border-radius: 0; box-shadow: none; background: var(--bg); }
   .nav a { display: flex; justify-content: flex-start; align-items: center; gap: 12px; width: 100%; height: 48px; padding: 0 14px; border-radius: 14px; font-size: 16px; font-weight: 550; }

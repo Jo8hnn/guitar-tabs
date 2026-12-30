@@ -392,7 +392,10 @@ function songView(id, setId, at) {
   // Bluetooth page-turner pedals act as keyboards and send one of these keys.
   const page = (dir) => {
     const room = dir > 0 ? pane.scrollHeight - pane.clientHeight - pane.scrollTop : pane.scrollTop;
-    if (room > 4) pane.scrollTop += dir * pane.clientHeight * 0.75;
+    // The controls float over the words, so only count what is above them, and always keep the last full line in view.
+    const view = app.querySelector('.bar').getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    const step = Math.max(view * 0.4, Math.min(view * 0.75, view - prefs.size * 3.2));
+    if (room > 4) pane.scrollTop += dir * step;
     else if (dir > 0 && next) go(at + 1);
     else if (dir < 0 && prev) go(at - 1);
   };
