@@ -439,26 +439,39 @@ async function addToSet(s) {
   ]);
 }
 
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+}
+
 function setView(id) {
   const t = setOf(id);
   if (!t) return missing('That setlist is no longer here.');
   app.innerHTML = `<header class="top"><button class="plain back" data-back aria-label="Back to setlists">${I.back}</button><div class="name"><h1>${esc(t.name)}</h1></div><button class="plain" data-more aria-label="Setlist options">${I.more}</button><button class="main" data-start>Start</button></header>
-    <div class="scroll"><div class="wrap"><ul class="rows"></ul><div class="acts"><button data-pick>Add songs</button></div></div></div>`;
+    <div class="scroll"><div class="wrap"><div class="acts"><button data-pick>Add songs</button><button data-shuffle>Shuffle</button><button class="plain" data-undo hidden>Undo shuffle</button></div><ul class="rows"></ul></div></div>`;
   const list = app.querySelector('.rows');
+  let before = null; // the order to go back to after a shuffle
   const draw = () => {
     const ids = t.songs.filter(song);
     app.querySelector('[data-start]').disabled = !ids.length;
+    app.querySelector('[data-shuffle]').disabled = ids.length < 2;
+    app.querySelector('[data-undo]').hidden = !before;
     list.innerHTML = ids.map((x, i) => `<li><span class="n">${i + 1}</span><a href="#/song/${esc(x)}/${esc(t.id)}/${i}"><span class="t">${esc(song(x).title)}</span><span class="a">${esc(song(x).artist)}</span></a>
       <button class="plain" data-mv="-1" data-i="${i}" ${i ? '' : 'disabled'} aria-label="Move ${esc(song(x).title)} up">${I.up}</button><button class="plain" data-mv="1" data-i="${i}" ${i < ids.length - 1 ? '' : 'disabled'} aria-label="Move ${esc(song(x).title)} down">${I.down}</button>
       <button class="plain" data-rm="${i}" aria-label="Remove ${esc(song(x).title)} from setlist">${I.x}</button></li>`).join('') || '<li class="empty">This setlist is empty.</li>';
   };
   draw();
-  const change = async (fn) => { t.songs = t.songs.filter(song); fn(t.songs); draw(); try { await saveSet(t); } catch (e) { failed(e); } };
+  const change = async (fn, undo = null) => { t.songs = t.songs.filter(song); fn(t.songs); before = undo; draw(); try { await saveSet(t); } catch (e) { failed(e); } };
   list.onclick = (e) => {
     const m = e.target.closest('[data-mv]'), r = e.target.closest('[data-rm]');
     if (m) change((a) => { const i = +m.dataset.i, j = i + +m.dataset.mv; [a[i], a[j]] = [a[j], a[i]]; });
     if (r) change((a) => a.splice(+r.dataset.rm, 1));
   };
+  app.querySelector('[data-shuffle]').onclick = () => {
+    const was = t.songs.filter(song);
+    // Several shuffles in a row still undo to the order you planned.
+    change((a) => { for (let i = 0; i < 20 && a.join() === was.join(); i++) shuffle(a); }, before || was);
+  };
+  app.querySelector('[data-undo]').onclick = () => { const o = before; change((a) => a.splice(0, a.length, ...o)); };
   app.querySelector('[data-back]').onclick = () => { location.hash = '#/sets'; };
   app.querySelector('[data-start]').onclick = () => { location.hash = `#/song/${t.songs.filter(song)[0]}/${t.id}/0`; };
   app.querySelector('[data-pick]').onclick = async () => {
