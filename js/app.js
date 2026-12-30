@@ -1,8 +1,9 @@
 import * as store from './store.js';
 import { CAROLS } from './carols.js';
 import { importText, parseBody, toWords } from './parser.js';
-import { transposeChord, keyUsesFlats, voicings, chordSvg, isChord } from './chords.js';
+import { transposeChord, simplifyChord, keyUsesFlats, voicings, chordSvg, isChord } from './chords.js';
 import { createScroller, keepAwake, canKeepAwake } from './player.js';
+import { createMetronome, tapTempo, startTuner, nearestString, STRINGS } from './tools.js';
 
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -17,7 +18,7 @@ const setOf = (id) => sets.find((s) => s.id === id);
 const byTitle = (a, b) => a.title.localeCompare(b.title);
 
 // ---- settings kept per device
-const prefs = Object.assign({ theme: 'dark', size: 19, shapes: true }, JSON.parse(localStorage.getItem('prefs') || '{}'));
+const prefs = Object.assign({ theme: 'dark', size: 19, shapes: true, lefty: false }, JSON.parse(localStorage.getItem('prefs') || '{}'));
 function applyPrefs() {
   localStorage.setItem('prefs', JSON.stringify(prefs));
   document.documentElement.dataset.theme = prefs.theme;
@@ -65,7 +66,7 @@ function chordNamer(s) {
   const key = transposeChord(s.key || '', s.transpose || 0, false);
   const orig = s.key || '';
   const flats = s.transpose ? keyUsesFlats(key) || keyUsesFlats(transposeChord(orig, s.transpose, true)) : false;
-  return (c) => transposeChord(c, s.transpose || 0, flats);
+  return (c) => { const t = transposeChord(c, s.transpose || 0, flats); return s.simple ? simplifyChord(t) : t; };
 }
 function bodyHtml(body, name) {
   return parseBody(body).map((l) => {
@@ -85,7 +86,7 @@ const chordsIn = (s, name) => [...new Set([...s.body.matchAll(/\[([^\]]+)\]/g)].
 function showChord(name) {
   const v = voicings(name);
   return dialog(`<h2>${esc(name)}</h2>${v.shownAs ? `<p class="note">Showing ${esc(v.shownAs)}, a simpler chord that works in its place.</p>` : ''}
-    <div class="shapes">${v.voicings.map((f) => chordSvg(f)).join('') || '<p>No fingering saved for this chord.</p>'}</div><div class="acts"><button data-no>Close</button></div>`,
+    <div class="shapes">${v.voicings.map((f) => chordSvg(f, prefs.lefty)).join('') || '<p>No fingering saved for this chord.</p>'}</div><div class="acts"><button data-no>Close</button></div>`,
   (d, close) => { d.querySelector('[data-no]').onclick = () => close(); });
 }
 
@@ -132,6 +133,8 @@ function showOffline() {
 
 function backupMenu() {
   return menu('Backup and settings', [
+    { label: 'Tuner', run: tunerSheet },
+    { label: 'Metronome', run: () => { const m = createMetronome(flash); return metronomeSheet(m).then(() => m.stop()); } },
     { label: 'Export all songs and setlists', run: exportAll },
     { label: 'Import a backup file', run: importFile },
     { label: prefs.theme === 'dark' ? 'Use light colours' : 'Use dark colours', run: () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); } }
@@ -177,6 +180,56 @@ function importFile() {
   inp.click();
 }
 
+const flash = (n) => document.querySelectorAll('.beat').forEach((b) => { b.classList.toggle('one', n === 0); b.classList.remove('on'); void b.offsetWidth; b.classList.add('on'); });
+
+/** onTempo saves the tempo with the song, when there is one. */
+function metronomeSheet(m, onTempo) {
+  const tap = tapTempo();
+  return dialog(`<h2>Metronome</h2>
+    <div class="step"><span>Beats per minute</span><button data-b="-1" aria-label="Slower">−</button><b data-bpm></b><button data-b="1" aria-label="Faster">+</button></div>
+    <input type="range" min="30" max="240" aria-label="Beats per minute">
+    <div class="step"><span>Beats in a bar</span><select aria-label="Beats in a bar"><option>2</option><option>3</option><option selected>4</option><option>6</option></select></div>
+    <div class="beat" aria-hidden="true"></div>
+    <div class="acts"><button data-tap>Tap the beat</button><button class="main" data-go></button><button data-no>Close</button></div>`, (d, close) => {
+    const r = d.querySelector('input'), sel = d.querySelector('select');
+    sel.value = m.per || 4;
+    const show = () => { d.querySelector('[data-bpm]').textContent = m.bpm; r.value = m.bpm; d.querySelector('[data-go]').textContent = m.running ? 'Stop' : 'Start'; };
+    const set = (v) => { m.set(v); show(); onTempo?.(m.bpm); };
+    show();
+    d.querySelectorAll('[data-b]').forEach((b) => { b.onclick = () => set(m.bpm + +b.dataset.b); });
+    r.oninput = () => set(+r.value);
+    sel.onchange = () => { m.per = +sel.value; m.set(m.bpm, m.per); };
+    d.querySelector('[data-tap]').onclick = (e) => { const v = tap(e.timeStamp); if (v) set(v); };
+    d.querySelector('[data-go]').onclick = () => { m.running ? m.stop() : m.start(); show(); };
+    d.querySelector('[data-no]').onclick = () => close();
+  });
+}
+
+async function tunerSheet() {
+  let stop = null, open = true, recent = [];
+  await dialog(`<h2>Tuner</h2><p class="note" data-msg>Waiting for the microphone…</p>
+    <div class="strings">${STRINGS.map(([n], i) => `<span data-n="${i}">${n}</span>`).join('')}</div>
+    <div class="needle" aria-hidden="true"><i></i></div><p class="tune" data-tune aria-live="polite">&nbsp;</p>
+    <div class="acts"><button data-no>Close</button></div>`, (d, close) => {
+    d.querySelector('[data-no]').onclick = () => close();
+    const msg = d.querySelector('[data-msg]'), tune = d.querySelector('[data-tune]'), needle = d.querySelector('.needle');
+    startTuner((hz) => {
+      if (!hz) { recent = []; needle.classList.remove('on'); return; }
+      recent = [...recent, hz].slice(-5);
+      const mid = [...recent].sort((a, b) => a - b)[recent.length >> 1], s = nearestString(mid), c = Math.round(s.cents), ok = Math.abs(c) <= 4;
+      d.querySelectorAll('[data-n]').forEach((x) => x.classList.toggle('on', +x.dataset.n === s.index));
+      needle.classList.add('on'); needle.classList.toggle('ok', ok);
+      needle.style.setProperty('--x', 50 + Math.max(-50, Math.min(50, c)) + '%');
+      const text = ok ? 'In tune' : c < 0 ? 'Too low, tighten' : 'Too high, loosen';
+      if (tune.textContent !== text) tune.textContent = text;
+    }).then((s) => { if (!open) return s(); stop = s; msg.textContent = 'Play one string at a time. Standard tuning.'; })
+      .catch((e) => { console.warn(e); msg.textContent = e?.name === 'NotAllowedError' ? 'The tuner needs the microphone. Allow it for this app in your settings, then try again.' : 'No microphone could be used on this device.'; });
+    keepAwake(true);
+  });
+  open = false; stop?.();
+  if (!location.hash.startsWith('#/song/')) keepAwake(false);
+}
+
 function songView(id, setId, at) {
   const s = song(id);
   if (!s) return missing('That song is no longer here.');
@@ -187,7 +240,7 @@ function songView(id, setId, at) {
       <button data-display>Display</button><button class="plain" data-more aria-label="Song options">${I.more}</button></header>
     <div class="scroll song" tabindex="-1"><div class="wrap"></div></div>
     <footer class="bar">${set ? `<div class="wrap setnav"><button data-prev ${prev ? '' : 'disabled'}>${prev ? 'Back: ' + esc(prev.title) : 'First song'}</button><button data-next ${next ? '' : 'disabled'}>${next ? 'Next: ' + esc(next.title) : 'Last song'}</button></div>` : ''}
-      <div class="wrap"><button class="main play" data-play>Scroll</button><input type="range" min="3" max="80" step="1" value="${s.speed}" aria-label="Scroll speed"><output>${s.speed}</output></div></footer>`;
+      <div class="wrap"><button class="main play" data-play>Scroll</button><input type="range" min="3" max="80" step="1" value="${s.speed}" aria-label="Scroll speed"><output>${s.speed}</output><button data-met hidden aria-label="Stop metronome"><span class="beat"></span>Stop</button></div></footer>`;
   const pane = app.querySelector('.song'), wrap = pane.firstElementChild;
   const draw = () => {
     const name = chordNamer(s), used = chordsIn(s, name);
@@ -197,9 +250,10 @@ function songView(id, setId, at) {
     if (s.capo && s.key) { const k = transposeChord(s.key, (s.transpose || 0) + s.capo, true); facts.push('sounds in ' + (keyUsesFlats(k) ? k : transposeChord(s.key, (s.transpose || 0) + s.capo, false))); }
     if (s.tempo) facts.push(`${s.tempo} bpm`);
     wrap.innerHTML = `<p class="facts">${esc(facts.join(', '))}</p>` +
-      (prefs.shapes && used.length ? `<div class="strip">${used.map((c) => { const v = voicings(c).voicings[0]; return `<button data-chord="${esc(c)}">${esc(c)}${v ? chordSvg(v) : ''}</button>`; }).join('')}</div>` : '') + bodyHtml(s.body, name);
+      (prefs.shapes && used.length ? `<div class="strip">${used.map((c) => { const v = voicings(c).voicings[0]; return `<button data-chord="${esc(c)}">${esc(c)}${v ? chordSvg(v, prefs.lefty) : ''}</button>`; }).join('')}</div>` : '') + bodyHtml(s.body, name);
   };
   draw();
+  let openMetronome;
   const play = app.querySelector('[data-play]');
   const sc = createScroller(pane, (on) => { play.textContent = on ? 'Pause' : 'Scroll'; });
   sc.setSpeed(s.speed);
@@ -217,6 +271,8 @@ function songView(id, setId, at) {
     sc.stop();
     menu(s.title, [
       { label: 'Add to a setlist', run: () => addToSet(s) },
+      { label: 'Metronome', run: () => openMetronome() },
+      { label: 'Tuner', run: tunerSheet },
       { label: 'Print song', run: () => printSongs([s]) },
       { label: 'Edit song', run: () => { location.hash = '#/edit/' + s.id; } },
       { label: 'Delete song', bad: true, run: async () => {
@@ -230,13 +286,37 @@ function songView(id, setId, at) {
       } }
     ]);
   };
+  const met = createMetronome(flash), metBtn = app.querySelector('[data-met]');
+  met.set(s.tempo || 100);
+  metBtn.onclick = () => { met.stop(); metBtn.hidden = true; };
+  openMetronome = () => metronomeSheet(met, (v) => { s.tempo = v; saveSong(s).catch(failed); }).then(() => { metBtn.hidden = !met.running; draw(); });
+
+  // Bluetooth page-turner pedals act as keyboards and send one of these keys.
+  const page = (dir) => {
+    const room = dir > 0 ? pane.scrollHeight - pane.clientHeight - pane.scrollTop : pane.scrollTop;
+    if (room > 4) pane.scrollTop += dir * pane.clientHeight * 0.75;
+    else if (dir > 0 && next) go(at + 1);
+    else if (dir < 0 && prev) go(at - 1);
+  };
+  const keys = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
+    const dir = { PageDown: 1, ArrowDown: 1, ArrowRight: 1, PageUp: -1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (dir) { e.preventDefault(); if (!e.repeat) page(dir); } else if (e.key === ' ' && !e.target.closest?.('button')) { e.preventDefault(); if (!e.repeat) sc.toggle(); }
+  };
+  // After a tap, give the keys back to the song instead of the last button touched.
+  const release = (e) => { if (e.detail || e.type === 'pointerup') setTimeout(() => { if (!document.querySelector('dialog[open]')) document.activeElement?.blur(); }); };
+  document.addEventListener('keydown', keys);
+  document.addEventListener('click', release);
+  range.addEventListener('pointerup', release);
   keepAwake(true);
-  cleanup = () => { sc.stop(); keepAwake(false); };
+  cleanup = () => { sc.stop(); met.stop(); keepAwake(false); document.removeEventListener('keydown', keys); document.removeEventListener('click', release); };
 }
 
 function displaySheet(s, draw) {
   const step = (id, label, small) => `<div class="step"><span>${label}<small>${small}</small></span><button data-s="${id}" data-d="-1" aria-label="${label} down">−</button><b data-v="${id}"></b><button data-s="${id}" data-d="1" aria-label="${label} up">+</button></div>`;
   return dialog(`<h2>Display</h2>${step('transpose', 'Transpose', 'Changes the chords, in half steps')}${step('capo', 'Capo', 'A reminder; the chords stay the same')}${step('size', 'Text size', 'For every song')}
+    <div class="step"><span>Easier chords<small>Plain major and minor only, for this song</small></span><button class="txt" data-simple></button></div>
+    <div class="step"><span>Chord shapes for</span><button class="txt" data-lefty></button></div>
     <div class="step"><span>Chord shapes at the top</span><button class="txt" data-shapes></button></div>
     <div class="step"><span>Colours</span><button class="txt" data-theme-btn></button></div>
     ${canKeepAwake ? '' : '<p class="note" style="padding-top:12px">This browser can’t keep the screen on. Set Auto-Lock to Never before you play.</p>'}
@@ -246,6 +326,8 @@ function displaySheet(s, draw) {
       d.querySelector('[data-v=transpose]').textContent = n > 0 ? '+' + n : n;
       d.querySelector('[data-v=capo]').textContent = s.capo || 'None';
       d.querySelector('[data-v=size]').textContent = prefs.size;
+      d.querySelector('[data-simple]').textContent = s.simple ? 'On' : 'Off';
+      d.querySelector('[data-lefty]').textContent = prefs.lefty ? 'Left hand' : 'Right hand';
       d.querySelector('[data-shapes]').textContent = prefs.shapes ? 'Shown' : 'Hidden';
       d.querySelector('[data-theme-btn]').textContent = prefs.theme === 'dark' ? 'Dark' : 'Light';
     };
@@ -260,6 +342,8 @@ function displaySheet(s, draw) {
         show(); draw();
       };
     });
+    d.querySelector('[data-simple]').onclick = () => { s.simple = !s.simple; saveSong(s).catch(failed); show(); draw(); };
+    d.querySelector('[data-lefty]').onclick = () => { prefs.lefty = !prefs.lefty; applyPrefs(); show(); draw(); };
     d.querySelector('[data-shapes]').onclick = () => { prefs.shapes = !prefs.shapes; applyPrefs(); show(); draw(); };
     d.querySelector('[data-theme-btn]').onclick = () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); show(); };
     d.querySelector('[data-no]').onclick = () => close();

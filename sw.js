@@ -1,8 +1,8 @@
 // Bump VERSION on every publish, or installed copies keep the old files.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = 'songbook-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/parser.js', 'js/chords.js', 'js/player.js', 'js/store.js', 'js/carols.js',
+  'js/app.js', 'js/parser.js', 'js/chords.js', 'js/player.js', 'js/tools.js', 'js/store.js', 'js/carols.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

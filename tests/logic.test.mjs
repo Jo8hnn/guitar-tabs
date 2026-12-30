@@ -102,3 +102,23 @@ test('repeat marks and same-line headings', () => {
   assert.equal(importText('She said: go').body, 'She said: go');
   assert.equal(importText('[G] [D]').body, '[G] [D]');
 });
+
+import { detectPitch, nearestString, tapTempo, STRINGS } from '../js/tools.js';
+test('tuner reads every string within 2 cents, with strong overtones', () => {
+  for (const rate of [44100, 48000]) STRINGS.forEach(([, f], i) => {
+    for (const off of [-40, -5, 0, 12, 45]) {
+      const hz = f * 2 ** (off / 1200), b = new Float32Array(8192);
+      for (let k = 0; k < b.length; k++) { const t = 2 * Math.PI * hz * k / rate; b[k] = 0.05 * (0.6 * Math.sin(t) + Math.sin(2 * t + 1) + 0.5 * Math.sin(3 * t + 2)) + 0.002 * Math.sin(k * 12.9898); }
+      const got = detectPitch(b, rate), s = nearestString(got);
+      assert.equal(s.index, i, `${f} ${off} read as ${got}`);
+      assert.ok(Math.abs(s.cents - off) < 2, `${f} ${off} read ${s.cents}`);
+    }
+  });
+  assert.equal(detectPitch(new Float32Array(8192), 48000), 0);
+  let seed = 1; const noise = Float32Array.from({ length: 8192 }, () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.2);
+  assert.equal(detectPitch(noise, 48000), 0);
+});
+test('tap tempo', () => {
+  const t = tapTempo();
+  assert.equal(t(0), null); assert.equal(t(500), 120); assert.equal(t(1000), 120); assert.equal(t(9000), null); assert.equal(t(10000), 60);
+});
