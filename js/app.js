@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { CAROLS } from './carols.js';
-import { importText, parseBody, toWords } from './parser.js';
+import { importText, parseBody, toWords, isRtl, isChordLine, repairRtl } from './parser.js';
 import { transposeChord, simplifyChord, keyUsesFlats, voicings, chordSvg, isChord } from './chords.js';
 import { createScroller, keepAwake, canKeepAwake } from './player.js';
 import { createMetronome, tapTempo, startTuner, nearestString, STRINGS } from './tools.js';
@@ -68,13 +68,26 @@ function chordNamer(s) {
   const flats = s.transpose ? keyUsesFlats(key) || keyUsesFlats(transposeChord(orig, s.transpose, true)) : false;
   return (c) => { const t = transposeChord(c, s.transpose || 0, flats); return s.simple ? simplifyChord(t) : t; };
 }
+/** Arabic letters join up, so a word is never cut: its chords sit above it, as far along as they were placed. */
+function rtlLine(l, has, name) {
+  const words = toWords(l.segs).map((w) => {
+    const text = w.map((s) => s.text).join('');
+    let n = 0;
+    const chords = w.flatMap((s) => { const at = n / (text.length || 1); n += s.text.length; return s.chord ? [{ at, c: name(s.chord) }] : []; });
+    const row = chords.map((x) => `<button class="ch" dir="ltr" data-chord="${esc(x.c)}"${chords.length === 1 && x.at ? ` style="inset-inline-start:max(0px,calc((100% - 1.6em) * ${x.at.toFixed(2)}))"` : ''}>${esc(x.c)}</button>`).join('');
+    return `<span class="w">${has ? `<span class="cs">${row}</span>` : ''}${esc(text) || '&#8203;'}</span>`;
+  }).join(' ');
+  return `<div class="ln rtl${has ? ' has' : ''}" dir="rtl">${words}</div>`;
+}
 function bodyHtml(body, name) {
+  const side = isRtl(body) ? 'rtl' : 'auto';
   return parseBody(body).map((l) => {
     if (l.type === 'blank') return '<div class="gap"></div>';
-    if (l.type === 'section') return `<h2 class="sec">${esc(l.text)}</h2>`;
-    if (l.type === 'note') return `<p class="note">${esc(l.text)}</p>`;
+    if (l.type === 'section') return `<h2 class="sec" dir="${side}">${esc(l.text)}</h2>`;
+    if (l.type === 'note') return `<p class="note" dir="${side}">${esc(l.text)}</p>`;
     if (l.type === 'tab') return `<pre class="tab" tabindex="0">${esc(l.text)}</pre>`;
     const has = l.segs.some((s) => s.chord);
+    if (isRtl(l.segs.map((s) => s.text).join(''))) return rtlLine(l, has, name);
     const words = toWords(l.segs).map((w) => '<span class="w">' + w.map((s) => (s.chord
       ? `<span class="s c"><button class="ch" data-chord="${esc(name(s.chord))}">${esc(name(s.chord))}</button>${esc(s.text)}${l.chordsOnly ? '' : s.text ? '' : '&#8203;'}</span>`
       : `<span class="s">${esc(s.text)}</span>`)).join('') + '</span>').join(' ');
@@ -156,7 +169,7 @@ async function exportAll() {
 function printSongs(list) {
   document.getElementById('print').innerHTML = list.map((s) => {
     const name = chordNamer(s);
-    const html = bodyHtml(s.body, name).split('<h2 class="sec">').map((x, i) => (x ? `<section>${i ? '<h2 class="sec">' : ''}${x}</section>` : '')).join('');
+    const html = bodyHtml(s.body, name).split('<h2 class="sec"').map((x, i) => (x ? `<section>${i ? '<h2 class="sec"' : ''}${x}</section>` : '')).join('');
     return `<article><h1>${esc(s.title)}</h1><p>${esc([s.artist, s.key && `Key ${name(s.key)}`, s.capo && `Capo ${s.capo}`].filter(Boolean).join(', '))}</p>${html}</article>`;
   }).join('');
   window.print();
@@ -369,7 +382,12 @@ function editor(id) {
     const p = importText(f.body.value);
     return { title: f.title.value.trim() || p.title, artist: f.artist.value.trim() || p.artist, key: isChord(f.key.value.trim()) ? f.key.value.trim() : p.key, capo: f.capo.value.trim() === '' ? p.capo : Math.min(11, Math.max(0, parseInt(f.capo.value) || 0)), tempo: p.tempo || s?.tempo || 0, body: p.body };
   };
-  const draw = () => { const r = read(); prev.innerHTML = r.body ? bodyHtml(r.body, (c) => c) : '<p class="note">Your song will show here as it will look when you play.</p>'; };
+  const draw = () => {
+    // Chords on their own line only stay lined up left to right; [G]inline chords read better right to left.
+    const v2 = f.body.value;
+    f.body.dir = isRtl(v2) && !v2.split('\n').some(isChordLine) ? 'rtl' : 'ltr';
+    const r = read(); prev.innerHTML = r.body ? bodyHtml(r.body, (c) => c) : '<p class="note">Your song will show here as it will look when you play.</p>';
+  };
   f.oninput = () => {
     dirty = true; draw();
     if (!s) localStorage.setItem('draft', JSON.stringify({ title: f.title.value, artist: f.artist.value, key: f.key.value, capo: f.capo.value, body: f.body.value }));
@@ -385,7 +403,7 @@ function editor(id) {
     if (!r.title) { toast('Give the song a title first'); f.title.focus(); return; }
     if (!r.body) { toast('Paste the lyrics and chords first'); f.body.focus(); return; }
     const n = s || { id: store.uid(), transpose: 0, speed: 15, fav: false };
-    Object.assign(n, r);
+    Object.assign(n, r, { rtl: 1 });
     try {
       await saveSong(n);
       if (!s) songs.push(n);
@@ -474,7 +492,12 @@ function route() {
   else if (page === 'set') setView(a);
   else library();
 }
-async function load() { [songs, sets] = await Promise.all([store.all('songs'), store.all('sets')]); }
+async function load() {
+  [songs, sets] = await Promise.all([store.all('songs'), store.all('sets')]);
+  // Songs saved before Arabic was supported have their chords counted from the wrong end. Fix each once.
+  const old = songs.filter((s) => !s.rtl && isRtl(s.body));
+  if (old.length) { old.forEach((s) => { s.body = repairRtl(s.body); s.rtl = 1; }); await store.putMany('songs', old); }
+}
 
 async function start() {
   applyPrefs();

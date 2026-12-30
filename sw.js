@@ -1,5 +1,5 @@
 // Bump VERSION on every publish, or installed copies keep the old files.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'songbook-' + VERSION;
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/parser.js', 'js/chords.js', 'js/player.js', 'js/tools.js', 'js/store.js', 'js/carols.js',

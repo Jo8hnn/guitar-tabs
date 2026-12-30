@@ -27,15 +27,66 @@ const sectionName = (l) => {
   return b && !isChord(b[1].trim()) ? b[1].trim() : null;
 };
 
+const RTL_CHAR = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/g;
+/** True for lines mostly written right to left, such as Arabic. */
+export const isRtl = (t) => {
+  const r = (t.match(RTL_CHAR) || []).length;
+  return r > 0 && r >= (t.replace(/\[[^\]]*\]/g, '').match(/[A-Za-z\u00c0-\u024f]/g) || []).length;
+};
+
+/**
+ * Chord sheets line chords up by eye. A right-to-left lyric starts at its right-hand end, so the
+ * column a chord sits in has to be read against the line as displayed, not as stored.
+ */
+function placeRtl(marks, lyric) {
+  // One entry per letter as drawn: accents take no room, and lam-alef is drawn as one letter.
+  const cells = [...lyric.matchAll(/\u0644\p{M}*[\u0622\u0623\u0625\u0627]\p{M}*|\P{M}\p{M}*/gu)].map((m) => ({ at: m.index, t: m[0] }));
+  const strong = (c) => c.t.search(RTL_CHAR) >= 0;
+  const from = cells.findIndex(strong), to = cells.findLastIndex(strong);
+  const span = cells.slice(from, to + 1).reverse();
+  // Numbers and Latin words inside the line still read left to right.
+  for (let i = 0; i < span.length; i++) {
+    let j = i;
+    while (j < span.length && /[A-Za-z0-9\u0660-\u0669]/.test(span[j].t)) j++;
+    if (j > i + 1) span.splice(i, j - i, ...span.slice(i, j).reverse());
+    if (j > i) i = j;
+  }
+  const end = cells[to].at + cells[to].t.length;
+  return marks.map((m) => {
+    const col = m.at + m.name.length - 1 - from; // the chord's right edge is its start here
+    let at = col >= span.length ? cells[from].at : col < 0 ? end : span[col].at;
+    while (lyric[at] === ' ') at++;
+    return { ...m, at, col };
+  }).sort((a, b) => a.at - b.at || b.col - a.col);
+}
+
+/** Re-place chords saved by versions that counted Arabic lines from the wrong end. */
+export function repairRtl(body) {
+  return body.split('\n').map((l) => {
+    if (!inlineChords(l) || !isRtl(l)) return l;
+    const marks = [];
+    let text = '';
+    for (const p of l.split(/(\[[^\]]+\])/)) {
+      const c = /^\[([^\]]+)\]$/.exec(p);
+      if (c && isChord(c[1])) marks.push({ at: text.length, name: c[1] }); else text += p;
+    }
+    return weave(placeRtl(marks, text.trimEnd()), text.trimEnd());
+  }).join('\n');
+}
+function weave(marks, lyric) {
+  let text = lyric;
+  for (const m of [...marks].reverse()) text = text.slice(0, m.at) + `[${m.name}]` + text.slice(m.at);
+  return text;
+}
+
 /** Weave a chord line into the lyric line below it, by column. */
 export function mergeLines(chordLine, lyric) {
   const tok = [...chordLine.matchAll(/\S+/g)].map((m) => ({ at: m.index, name: isChord(m[0]) ? m[0] : strip(m[0]), raw: m[0] }));
   const marks = tok.filter((t) => isChord(t.name));
   // Repeats and "no chord" marks are worth keeping, but not as chords.
   const extra = tok.filter((t) => !isChord(t.name) && /^\(?(x\d+|\d+x|N\.?C\.?)\)?$/i.test(t.raw)).map((t) => ` (${t.raw.replace(/[()]/g, '')})`).join('');
-  let text = lyric.padEnd(marks.length ? marks[marks.length - 1].at : 0);
-  for (const m of marks.reverse()) text = text.slice(0, m.at) + `[${m.name}]` + text.slice(m.at);
-  return text.trimEnd() + extra;
+  if (isRtl(lyric)) return weave(placeRtl(marks, lyric), lyric) + extra;
+  return weave(marks, lyric.padEnd(marks.length ? marks[marks.length - 1].at : 0)).trimEnd() + extra;
 }
 
 const DIRECTIVE = /^\s*\{\s*([a-z_]+)\s*(?::\s*(.*?))?\s*\}\s*$/i;

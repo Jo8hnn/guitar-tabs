@@ -122,3 +122,28 @@ test('tap tempo', () => {
   const t = tapTempo();
   assert.equal(t(0), null); assert.equal(t(500), 120); assert.equal(t(1000), 120); assert.equal(t(9000), null); assert.equal(t(10000), 60);
 });
+
+import { isRtl, repairRtl } from '../js/parser.js';
+test('Arabic: chords follow the line as displayed', () => {
+  // Shown on screen the first word is at the right, so column 14 is the first letter.
+  const lyric = 'هذا سطر للتجربة'; // 15 letters
+  assert.equal(importText(' '.repeat(14) + 'G\n' + lyric).body, '[G]' + lyric);
+  const two = importText('Em' + ' '.repeat(11) + 'Bm\n' + lyric).body;
+  assert.ok(two.startsWith('[Bm]هذا') && two.indexOf('[Em]') > two.indexOf('للتج'), two);
+  assert.equal(two.replace(/\[[^\]]+\]/g, ''), lyric);
+  // A chord over a space goes to the next word; one past the edge goes to the first.
+  assert.equal(importText(' '.repeat(11) + 'D' + ' '.repeat(8) + 'C\n' + lyric).body, '[C]هذا [D]سطر للتجربة');
+  assert.ok(isRtl('هذا [G]سطر') && !isRtl('Hello') && !isRtl(''));
+  assert.equal(importText(two).body, two);
+});
+test('Arabic: accents, lam-alef and numbers', () => {
+  assert.equal(importText('    G\nسَلام').body, '[G]سَلام');
+  assert.equal(importText('  D G\nسلام يا').body.replace(/\[[^\]]+\]/g, ''), 'سلام يا');
+  assert.equal(importText('      G\nعام 123').body, '[G]عام 123');
+});
+test('Arabic: songs saved by the old version are repaired', () => {
+  const lyric = 'هذا سطر للتجربة';
+  const old = '[Em]' + lyric.slice(0, 13) + '[Bm]' + lyric.slice(13);
+  assert.equal(repairRtl(old), importText('Em' + ' '.repeat(11) + 'Bm\n' + lyric).body);
+  assert.equal(repairRtl('[G]Hello [C]you\n[Verse]'), '[G]Hello [C]you\n[Verse]');
+});
