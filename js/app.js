@@ -11,7 +11,7 @@ const I = {
   back: icon('M15 5l-7 7 7 7'), more: icon('M5 12h.01M12 12h.01M19 12h.01'), up: icon('M6 14l6-6 6 6'), down: icon('M6 10l6 6 6-6'), x: icon('M6 6l12 12M18 6L6 18'),
   star: icon('M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.700l5.900-.8z')
 };
-let songs = [], sets = [], cleanup = null, updateReady = null;
+let songs = [], sets = [], cleanup = null, updateReady = null, offline = 'saving';
 const song = (id) => songs.find((s) => s.id === id);
 const setOf = (id) => sets.find((s) => s.id === id);
 const byTitle = (a, b) => a.title.localeCompare(b.title);
@@ -98,7 +98,8 @@ function library() {
     <div class="scroll"><div class="wrap">
       ${updateReady ? '<div class="banner"><span>A new version is ready.</span><button data-update>Update</button></div>' : ''}
       <div class="find"><input type="search" placeholder="Search titles, artists or lyrics" aria-label="Search songs" value="${esc(query)}" autocomplete="off"><button class="star" data-fav aria-pressed="${favOnly}" aria-label="Favourites only">${I.star}</button></div>
-      <ul class="rows"></ul></div></div>`;
+      <p class="note" id="offline"></p><ul class="rows"></ul></div></div>`;
+  showOffline();
   const list = app.querySelector('.rows');
   const draw = () => {
     const q = query.toLowerCase().trim();
@@ -124,6 +125,11 @@ function library() {
   };
 }
 
+function showOffline() {
+  const el = document.getElementById('offline');
+  if (el) el.textContent = { saving: 'Saving the app for offline use…', ready: 'Ready to use offline', failed: 'Not saved for offline use yet. Connect to the internet and reopen the app.' }[offline];
+}
+
 function backupMenu() {
   return menu('Backup and settings', [
     { label: 'Export all songs and setlists', run: exportAll },
@@ -142,9 +148,22 @@ async function exportAll() {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   toast(`Exported ${songs.length} songs`);
 }
+
+/** Prints songs in black on white, each starting on a new page. */
+function printSongs(list) {
+  document.getElementById('print').innerHTML = list.map((s) => {
+    const name = chordNamer(s);
+    const html = bodyHtml(s.body, name).split('<h2 class="sec">').map((x, i) => (x ? `<section>${i ? '<h2 class="sec">' : ''}${x}</section>` : '')).join('');
+    return `<article><h1>${esc(s.title)}</h1><p>${esc([s.artist, s.key && `Key ${name(s.key)}`, s.capo && `Capo ${s.capo}`].filter(Boolean).join(', '))}</p>${html}</article>`;
+  }).join('');
+  window.print();
+}
 function importFile() {
   const inp = document.createElement('input');
   inp.type = 'file';
+  inp.hidden = true;
+  document.body.append(inp); // iOS can miss the change event on a detached input
+  inp.oncancel = () => inp.remove();
   inp.onchange = async () => {
     try {
       const d = store.readBackup(await inp.files[0].text());
@@ -153,6 +172,7 @@ function importFile() {
       await load(); route();
       toast(ns.length + nt.length ? `Imported ${ns.length} songs and ${nt.length} setlists` : 'Everything in that file is already here');
     } catch (e) { console.error(e); toast(e.message); }
+    inp.remove();
   };
   inp.click();
 }
@@ -197,6 +217,7 @@ function songView(id, setId, at) {
     sc.stop();
     menu(s.title, [
       { label: 'Add to a setlist', run: () => addToSet(s) },
+      { label: 'Print song', run: () => printSongs([s]) },
       { label: 'Edit song', run: () => { location.hash = '#/edit/' + s.id; } },
       { label: 'Delete song', bad: true, run: async () => {
         if (!(await confirmBox('Delete this song?', `“${s.title}” will be removed from this device and its setlists. This can’t be undone.`, 'Delete song'))) return;
@@ -347,6 +368,7 @@ function setView(id) {
     if (picked?.length) change((a) => a.push(...picked));
   };
   app.querySelector('[data-more]').onclick = () => menu(t.name, [
+    { label: 'Print every song', run: () => (t.songs.some(song) ? printSongs(t.songs.filter(song).map(song)) : toast('Add a song first')) },
     { label: 'Rename setlist', run: async () => { const n = await askName('Rename setlist', t.name, 'Rename'); if (n) { t.name = n; await saveSet(t).catch(failed); setView(id); } } },
     { label: 'Delete setlist', bad: true, run: async () => {
       if (!(await confirmBox('Delete this setlist?', `“${t.name}” will be removed. The songs in it stay in your library.`, 'Delete setlist'))) return;
@@ -401,8 +423,10 @@ if ('serviceWorker' in navigator) {
       const w = reg.installing;
       w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) ready(w); });
     });
-  }).catch((e) => console.error('Offline copy failed', e));
+    navigator.serviceWorker.ready.then(() => { offline = 'ready'; showOffline(); });
+    reg.installing?.addEventListener('statechange', (e) => { if (e.target.state === 'redundant' && !reg.active) { offline = 'failed'; showOffline(); } });
+  }).catch((e) => { console.error('Offline copy failed', e); if (!navigator.serviceWorker.controller) { offline = 'failed'; showOffline(); } });
   // Only reload when the player asked for the update, never in the middle of a song.
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (updateReady) location.reload(); });
-}
+} else { offline = 'failed'; }
 start();

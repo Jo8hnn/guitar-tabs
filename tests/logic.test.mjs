@@ -92,3 +92,13 @@ test('carols parse cleanly', () => {
     for (const l of parseBody(c.body)) if (l.type === 'line') for (const s of l.segs) assert.ok(!/[\[\]]/.test(s.text), c.title + ': ' + s.text);
   }
 });
+
+test('repeat marks and same-line headings', () => {
+  assert.equal(importText('G    C  x2\nHere we go').body, '[G]Here [C]we go (x2)');
+  assert.equal(importText('N.C.  G\nStop, go').body, 'Stop, [G]go (N.C.)');
+  assert.equal(importText('Intro: G D Em C').body, '[Intro]\n[G] [D] [Em] [C]');
+  assert.equal(importText('[Intro] G  D/F# | Em').body, '[Intro]\n[G] [D/F#] | [Em]');
+  assert.equal(importText('[Intro] [G] [D]').body, '[Intro]\n[G] [D]');
+  assert.equal(importText('She said: go').body, 'She said: go');
+  assert.equal(importText('[G] [D]').body, '[G] [D]');
+});

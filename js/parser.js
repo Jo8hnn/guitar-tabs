@@ -29,10 +29,13 @@ const sectionName = (l) => {
 
 /** Weave a chord line into the lyric line below it, by column. */
 export function mergeLines(chordLine, lyric) {
-  const marks = [...chordLine.matchAll(/\S+/g)].filter((m) => m[0] !== '|').map((m) => ({ at: m.index, name: isChord(m[0]) ? m[0] : strip(m[0]) }));
+  const tok = [...chordLine.matchAll(/\S+/g)].map((m) => ({ at: m.index, name: isChord(m[0]) ? m[0] : strip(m[0]), raw: m[0] }));
+  const marks = tok.filter((t) => isChord(t.name));
+  // Repeats and "no chord" marks are worth keeping, but not as chords.
+  const extra = tok.filter((t) => !isChord(t.name) && /^\(?(x\d+|\d+x|N\.?C\.?)\)?$/i.test(t.raw)).map((t) => ` (${t.raw.replace(/[()]/g, '')})`).join('');
   let text = lyric.padEnd(marks.length ? marks[marks.length - 1].at : 0);
   for (const m of marks.reverse()) text = text.slice(0, m.at) + `[${m.name}]` + text.slice(m.at);
-  return text.trimEnd();
+  return text.trimEnd() + extra;
 }
 
 const DIRECTIVE = /^\s*\{\s*([a-z_]+)\s*(?::\s*(.*?))?\s*\}\s*$/i;
@@ -79,6 +82,13 @@ export function importText(raw) {
       while (i < lines.length && isTabLine(lines[i])) out.push(lines[i++]);
       i--;
       out.push('{eot}');
+      continue;
+    }
+    // "Intro: G D Em" or "[Intro] G D Em": a heading with its chords on the same line.
+    const head = /^\s*(?:\[([^\]]+)\]\s*:?|([A-Za-z][\w -]*?)\s*:)\s*(\S.*)$/.exec(l);
+    if (head && sectionName(`[${head[1] || head[2]}]`) && (head[1] || SECTION.test(head[2])) && (isChordLine(head[3]) || (inlineChords(head[3]) && !head[3].replace(/\[[^\]]+\]|[|\s]/g, '')))) {
+      out.push(`[${(head[1] || head[2]).trim()}]`);
+      lines[i--] = head[3];
       continue;
     }
     const sec = sectionName(l);
