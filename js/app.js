@@ -86,7 +86,11 @@ const askName = (title, value, yes) => dialog(`<h2>${esc(title)}</h2><form><inpu
     d.querySelector('form').onsubmit = (e) => { e.preventDefault(); const v = d.querySelector('input').value.trim(); if (v) close(v); };
   });
 const menu = (title, items) => dialog(`<h2>${esc(title)}</h2><div class="menu">${items.map((x, i) => `<button data-i="${i}" class="${x.bad ? 'bad' : ''}">${x.icon || ''}${esc(x.label)}</button>`).join('')}</div>`,
-  (d, close) => { d.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => close(items[b.dataset.i].run); }); }).then((run) => run?.());
+  (d, close) => { d.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => {
+    const x = items[b.dataset.i];
+    // Safari only opens a file picker straight from the tap, so those items can't wait for the menu to finish closing.
+    if (x.direct) { close(); x.run(); } else close(x.run);
+  }; }); }).then((run) => run?.());
 
 // ---- drawing a song
 function chordNamer(s) {
@@ -222,8 +226,8 @@ function backupMenu() {
   return menu('Tools and settings', [
     { label: 'Tuner', icon: I.tuner, run: tunerSheet },
     { label: 'Metronome', icon: I.metronome, run: () => { const m = createMetronome(flash); return metronomeSheet(m).then(() => m.stop()); } },
-    { label: 'Export all songs and setlists', icon: I.save, run: exportAll },
-    { label: 'Import a backup file', icon: I.open, run: importFile },
+    { label: 'Export all songs and setlists', icon: I.save, direct: true, run: exportAll },
+    { label: 'Import a backup file', icon: I.open, direct: true, run: importFile },
     { label: prefs.theme === 'dark' ? 'Use light colours' : 'Use dark colours', icon: prefs.theme === 'dark' ? I.sun : I.moon, run: () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); } }
   ]);
 }
