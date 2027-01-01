@@ -25,6 +25,11 @@ test('first link: newer wins, built-in songs lose, nothing missing is treated as
   assert.equal(r.keep.body, 'edited'); assert.equal(r.copy, null);
   assert.equal(merge('songs', undefined, song({ body: 'phone', updated: 3 }), srv(song({ body: 'mac', updated: 5 }))).copy.body, 'phone');
 });
+test('first link: two versions of one setlist are combined', () => {
+  const s = (songs, updated) => ({ id: 's', name: 'Set', songs, updated });
+  const mine = merge('sets', undefined, s(['a', 'b', 'x'], 1), srv(s(['b', 'a', 'y'], 9))).keep;
+  assert.deepEqual(mine.songs, ['b', 'a', 'y', 'x']); assert.ok(mine.updated > 9);
+});
 test('a song restored from a backup after being deleted stays', () => {
   assert.equal(merge('songs', null, song(), srv(song({ updated: 99 }), true)).keep.id, 'a');
 });

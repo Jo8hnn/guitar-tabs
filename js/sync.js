@@ -36,6 +36,7 @@ export function merge(kind, base, mine, theirs) {
   let out, clash = false;
   if (!base) {
     out = { ...lead };
+    if (kind === 'sets') out.songs = mergeList([], lead.songs || [], other.songs || []); // newer order, then songs only the older one has
     clash = kind === 'songs' && when(other) > 0 && other.body !== lead.body;
   } else {
     out = { id: mine.id };

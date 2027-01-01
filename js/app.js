@@ -447,8 +447,9 @@ async function tunerSheet() {
 function songView(id, setId, at) {
   const s = song(id);
   if (!s) return missing('That song is no longer here.');
-  const set = setId && setOf(setId);
+  const found = setId && setOf(setId), set = found?.songs.includes(id) ? found : null;
   const ids = set ? set.songs.filter(song) : [];
+  if (set && ids[at] !== id) at = ids.indexOf(id); // the order was changed on another device
   const prev = set && at > 0 ? song(ids[at - 1]) : null, next = set && at < ids.length - 1 ? song(ids[at + 1]) : null;
   app.innerHTML = `<header class="top"><button class="icon" data-back aria-label="Back">${I.back}</button><div class="name"><h1>${esc(s.title)}</h1><p>${set ? `${at + 1} of ${ids.length}, ${esc(set.name)}` : esc(s.artist)}</p></div>
       <button class="icon" data-display aria-label="Display: transpose, capo and text size">${I.sliders}</button><button class="icon" data-more aria-label="Song options">${I.more}</button></header>
@@ -480,10 +481,15 @@ function songView(id, setId, at) {
   range.oninput = () => { fill(range); s.speed = +range.value; out.textContent = s.speed; sc.setSpeed(s.speed); };
   range.onchange = () => saveSong(s).catch(failed);
   play.onclick = () => sc.toggle();
-  wrap.onclick = (e) => { const b = e.target.closest('[data-chord]'); if (b) { sc.stop(); showChord(b.dataset.chord); } else if (e.target.closest('[data-upnext]')) go(at + 1); };
-  const go = (n) => location.replace(`#/song/${ids[n]}/${set.id}/${n}`);
-  app.querySelector('[data-prev]')?.addEventListener('click', () => go(at - 1));
-  app.querySelector('[data-next]')?.addEventListener('click', () => go(at + 1));
+  wrap.onclick = (e) => { const b = e.target.closest('[data-chord]'); if (b) { sc.stop(); showChord(b.dataset.chord); } else if (e.target.closest('[data-upnext]')) go(1); };
+  // The setlist may have changed on another device since this opened: play what the screen promised, or the one after it if that is gone.
+  const go = (dir) => {
+    const now = set.songs.filter(song);
+    for (let n = at + dir; n in ids; n += dir) if (now.includes(ids[n])) return location.replace(`#/song/${ids[n]}/${set.id}/${now[n] === ids[n] ? n : now.indexOf(ids[n])}`);
+    toast('The setlist changed on another device');
+  };
+  app.querySelector('[data-prev]')?.addEventListener('click', () => go(-1));
+  app.querySelector('[data-next]')?.addEventListener('click', () => go(1));
   app.querySelector('[data-back]').onclick = () => { location.hash = set ? '#/set/' + set.id : '#/'; };
   app.querySelector('[data-display]').onclick = () => { sc.stop(); displaySheet(s, draw); };
   app.querySelector('[data-more]').onclick = () => {
@@ -517,8 +523,8 @@ function songView(id, setId, at) {
     const view = app.querySelector('.bar').getBoundingClientRect().top - pane.getBoundingClientRect().top;
     const step = Math.max(view * 0.4, Math.min(view * 0.75, view - prefs.size * 3.2));
     if (room > 4) pane.scrollTop += dir * step;
-    else if (dir > 0 && next) go(at + 1);
-    else if (dir < 0 && prev) go(at - 1);
+    else if (dir > 0 && next) go(1);
+    else if (dir < 0 && prev) go(-1);
   };
   const keys = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || e.target.closest?.('input, textarea, select')) return;
