@@ -2,7 +2,7 @@
 // For each song and setlist we remember the last copy both sides agreed on (its "base"), so we can tell who changed what.
 import { change } from './store.js';
 
-export const SYNC_URL = ''; // the Cloudflare Worker; sync stays hidden while this is empty
+export const SYNC_URL = 'https://guitar-tabs-sync.arc-reactor-2000.workers.dev'; // the Cloudflare Worker; sync stays hidden while this is empty
 const KINDS = ['songs', 'sets'], MAX_ITEMS = 40, MAX_CHARS = 400_000, MAX_ONE = 250_000;
 
 // ---- comparing and merging (no storage or network here, so it can be tested on its own)
