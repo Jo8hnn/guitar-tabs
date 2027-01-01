@@ -1,0 +1,8 @@
+{
+  "name": "guitar-tabs-sync",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "vars": { "ORIGINS": "https://guitar-tabs-liard.vercel.app" },
+  "d1_databases": [{ "binding": "DB", "database_name": "guitar-tabs", "database_id": "SET-AFTER-CREATING" }]
+}

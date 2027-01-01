@@ -2,3 +2,6 @@
 .claude/
 *.songbook.json
 *backup*.json
+# Exported songs stay private: this repo is public
+/*.json
+!/package.json

@@ -3,9 +3,10 @@ import { CAROLS } from './carols.js';
 import { importText, parseBody, toWords, isRtl, isChordLine, repairRtl } from './parser.js';
 import { transposeChord, simplifyChord, keyUsesFlats, voicings, chordSvg, isChord } from './chords.js';
 import { createScroller, keepAwake, canKeepAwake } from './player.js';
+import { createSync, SYNC_URL, showCode } from './sync.js';
 import { createMetronome, tapTempo, startTuner, nearestString, STRINGS } from './tools.js';
 
-const VERSION = 9; // keep the same as in sw.js; a test checks it
+const VERSION = 10; // keep the same as in sw.js; a test checks it
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const icon = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -18,6 +19,7 @@ const I = {
   sliders: icon('M4 8h8M18 8h2M4 16h2M12 16h8M15 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6M9 13.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6'),
   tuner: icon('M8 3v6a4 4 0 0 0 8 0V3M12 13v8'), metronome: icon('M9 4h6l3.5 16h-13zM12 15l6-9'), save: icon('M12 15V4M8 8l4-4 4 4M5 14v5h14v-5'), open: icon('M12 4v11M8 11l4 4 4-4M5 14v5h14v-5'),
   sun: icon('M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1'), moon: icon('M19.5 14A8 8 0 0 1 10 4.5a8 8 0 1 0 9.5 9.5z'),
+  sync: icon('M4 9h13M13.5 5.5L17 9l-3.5 3.5M20 15H7M10.5 11.5L7 15l3.5 3.5'),
   refresh: icon('M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15'), info: icon('M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 11.5v4.5M12 8.2v.01'),
   print: icon('M7 9V4h10v5M7 17H4V9h16v8h-3M7 14h10v6H7z'), edit: icon('M4 20l1-4L16 5l3 3L8 19zM14 7l3 3'), bin: icon('M5 7h14M9.5 7V4.5h5V7M7 7l1 13h8l1-13')
 };
@@ -59,8 +61,81 @@ function toast(m) {
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600);
 }
 const failed = (e) => { console.error(e); toast('That could not be saved: ' + (e?.message || 'storage error')); };
-async function saveSong(s) { s.updated = Date.now(); await store.put('songs', s); }
-async function saveSet(s) { s.updated = Date.now(); await store.put('sets', s); }
+let saves = 0;
+async function saveSong(s) { saves++; s.updated = Date.now(); await store.put('songs', s); if (!song(s.id)) songs.push(s); sync.soon(); }
+async function saveSet(s) { saves++; s.updated = Date.now(); await store.put('sets', s); if (!setOf(s.id)) sets.push(s); sync.soon(); }
+
+// ---- the same songs on every device
+const editing = () => /^#\/(new|edit)/.test(location.hash);
+const sync = createSync({ onState: () => showOffline(), onChange: () => refresh().catch(console.error), busy: editing });
+/** Takes in songs and setlists that changed underneath us. Objects are updated in place, because open screens hold on to them. */
+async function refresh() {
+  const before = saves, [s2, t2] = await Promise.all([store.all('songs'), store.all('sets')]);
+  if (saves !== before) return refresh(); // something was saved while we were reading
+  const take = (have, next) => {
+    const old = new Map(have.map((x) => [x.id, x]));
+    return next.map((n) => {
+      const o = old.get(n.id);
+      if (!o) return n;
+      if (o.updated !== n.updated) { for (const k of Object.keys(o)) if (!(k in n)) delete o[k]; Object.assign(o, n); }
+      return o;
+    });
+  };
+  songs = take(songs, s2); sets = take(sets, t2);
+  stale = true; redraw();
+}
+// Lists are redrawn at once, or as soon as a window is closed or typing stops. A song on screen is left alone until it is opened again.
+let stale = false;
+function redraw() {
+  if (!stale || document.querySelector('dialog[open]') || document.activeElement?.matches('input')) return;
+  stale = false;
+  if (/^#\/(song|new|edit)/.test(location.hash)) return;
+  const y = app.querySelector('.scroll')?.scrollTop || 0;
+  route();
+  app.querySelector('.scroll').scrollTop = y;
+}
+for (const e of ['close', 'focusout']) document.addEventListener(e, () => { if (stale) setTimeout(redraw, 300); }, true);
+function syncText() {
+  const { on, status, last, tooBig } = sync.state;
+  if (!on) return 'Off on this device';
+  if (status === 'unknown') return 'This code isn’t recognised any more. Turn sync off and enter the code again.';
+  const at = last && new Date(last).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+  return (status === 'synced' ? 'Up to date.' : status === 'syncing' ? 'Syncing…' : 'Waiting for internet. Your changes are safe on this device.') + (at ? ` Last synced ${at}.` : '') + (tooBig ? ' One item is too long to sync.' : '');
+}
+async function syncSheet() {
+  const { on, code } = sync.state;
+  if (!on) {
+    const done = await dialog(`<h2>Sync between devices</h2><p>Enter your sync code once on each device. After that, songs and setlists stay the same everywhere. What is already on this device is kept and combined.</p>
+      <form><input name="n" autofocus aria-label="Sync code" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" required><p class="note err" role="alert"></p>
+      <div class="acts"><button type="button" data-no>Cancel</button><button class="main">Turn on sync</button></div></form>`, (d, close) => {
+      d.querySelector('[data-no]').onclick = () => close();
+      d.querySelector('form').onsubmit = async (e) => {
+        e.preventDefault();
+        const go = d.querySelector('.main'), err = d.querySelector('.err');
+        go.disabled = true; err.textContent = 'Connecting…';
+        try {
+          await sync.link(d.querySelector('input').value);
+          close(true);
+        } catch (x) { err.textContent = /code/.test(x.message) ? x.message : 'Couldn’t reach the sync service. Check your internet and try again.'; go.disabled = false; }
+      };
+    });
+    if (done) toast(sync.state.status === 'synced' ? 'Sync is on, and this device is up to date' : 'Sync is on');
+    return;
+  }
+  return dialog(`<h2>Sync between devices</h2><p data-status></p><p>Enter this code on your other devices. Anyone with it can see and change your songs.</p><p class="code">${showCode(code)}</p>
+    <div class="acts"><button data-copy>Copy code</button><button class="main" data-now>Sync now</button></div>
+    <div class="acts tight"><button class="bad" data-off>Turn off here</button><button class="quiet" data-no>Close</button></div>`, (d, close) => {
+    const show = () => { d.querySelector('[data-status]').textContent = syncText(); };
+    show();
+    d.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(showCode(code)).then(() => toast('Code copied'), () => toast('Select the code to copy it'));
+    d.querySelector('[data-now]').onclick = async () => { const p = sync.now(); show(); await p; show(); };
+    d.querySelector('[data-no]').onclick = () => close();
+    d.querySelector('[data-off]').onclick = async () => {
+      close();
+      if (await confirmBox('Turn off sync on this device?', 'Your songs stay here, but changes will no longer reach your other devices.', 'Turn off')) await sync.unlink();
+    };
+  });
+}
 
 /** Opens a dialog; resolves with the value given to close(). */
 function dialog(html, wire) {
@@ -221,13 +296,14 @@ function showOffline() {
   const el = document.getElementById('offline');
   if (!el) return;
   el.className = 'status ' + offline;
-  el.textContent = { saving: 'Saving the app for offline use…', ready: `Ready to use offline, version ${VERSION}`, failed: 'Not saved for offline use yet. Connect to the internet and reopen the app.' }[offline];
+  el.textContent = { saving: 'Saving the app for offline use…', ready: `Ready to use offline${sync.state.on ? { synced: ', synced', syncing: ', syncing' }[sync.state.status] || ', waiting to sync' : ''}, version ${VERSION}`, failed: 'Not saved for offline use yet. Connect to the internet and reopen the app.' }[offline];
 }
 
 function backupMenu() {
   return menu('Tools and settings', [
     { label: 'Tuner', icon: I.tuner, run: tunerSheet },
     { label: 'Metronome', icon: I.metronome, run: () => { const m = createMetronome(flash); return metronomeSheet(m).then(() => m.stop()); } },
+    ...(SYNC_URL ? [{ label: 'Sync between devices', icon: I.sync, run: syncSheet }] : []),
     { label: 'Export all songs and setlists', icon: I.save, direct: true, run: exportAll },
     { label: 'Import a backup file', icon: I.open, direct: true, run: importFile },
     { label: prefs.theme === 'dark' ? 'Use light colours' : 'Use dark colours', icon: prefs.theme === 'dark' ? I.sun : I.moon, run: () => { prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark'; applyPrefs(); } },
@@ -303,7 +379,7 @@ function importFile() {
       const d = store.readBackup(await inp.files[0].text());
       const ns = store.mergeNewer(songs, d.songs), nt = store.mergeNewer(sets, d.sets);
       await store.putMany('songs', ns); await store.putMany('sets', nt);
-      await load(); route();
+      await load(); route(); sync.soon();
       toast(ns.length + nt.length ? `Imported ${ns.length} songs and ${nt.length} setlists` : 'Everything in that file is already here');
     } catch (e) { console.error(e); toast(e.message); }
     inp.remove();
@@ -535,7 +611,6 @@ function editor(id) {
     Object.assign(n, r, { rtl: 1 });
     try {
       await saveSong(n);
-      if (!s) songs.push(n);
       localStorage.removeItem('draft');
       location.replace('#/song/' + n.id);
     } catch (e) { failed(e); }
@@ -557,7 +632,7 @@ async function newSet(first = []) {
   const name = await askName('New setlist', '', 'Create');
   if (!name) return null;
   const t = { id: store.uid(), name, songs: first };
-  try { await saveSet(t); sets.push(t); return t; } catch (e) { failed(e); return null; }
+  try { await saveSet(t); return t; } catch (e) { failed(e); return null; }
 }
 async function addToSet(s) {
   const add = async (t) => { t.songs.push(s.id); try { await saveSet(t); toast(`Added to ${t.name}`); } catch (e) { failed(e); } };
@@ -641,6 +716,8 @@ async function load() {
   if (old.length) { old.forEach((s) => { s.body = repairRtl(s.body); s.rtl = 1; }); await store.putMany('songs', old); }
 }
 
+const asSeed = (x) => ({ ...x, capo: 0, tempo: 0, transpose: 0, speed: 15, fav: false, updated: 0 });
+
 async function start() {
   applyPrefs();
   try {
@@ -650,7 +727,7 @@ async function start() {
     const fresh = CAROLS.filter((x) => !seeded.has(x.id));
     if (fresh.length) {
       const have = new Set(songs.map((s) => s.id));
-      await store.putMany('songs', fresh.filter((x) => !have.has(x.id)).map((x) => ({ ...x, capo: 0, tempo: 0, transpose: 0, speed: 15, fav: false, updated: 0 })));
+      await store.putMany('songs', fresh.filter((x) => !have.has(x.id)).map(asSeed));
       await store.setKV('seeded', CAROLS.map((x) => x.id));
       await load();
     }
@@ -660,7 +737,8 @@ async function start() {
     app.innerHTML = '<div class="scroll"><p class="empty">Songbook couldn’t open its storage. If you are in a private window, open it in a normal one.</p></div>';
     return;
   }
-  addEventListener('hashchange', route);
+  addEventListener('hashchange', () => { route(); sync.soon(); });
+  sync.start().catch(console.error);
   navigator.storage?.persist?.().catch(() => {});
 }
 

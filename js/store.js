@@ -1,4 +1,4 @@
-// Everything is kept in IndexedDB on this device. Nothing is uploaded.
+// Everything is kept in IndexedDB on this device. Only sync.js sends anything, and only once a sync code is entered.
 const NAME = 'songbook';
 let dbp;
 const open = () => (dbp ||= new Promise((ok, no) => {
@@ -27,6 +27,32 @@ export const putMany = (s, vs) => tx(s, 'readwrite', (o) => { vs.forEach((v) => 
 export const del = (s, id) => tx(s, 'readwrite', (o) => o.delete(id));
 export const getKV = (k) => tx('kv', 'readonly', (o) => o.get(k));
 export const setKV = (k, v) => tx('kv', 'readwrite', (o) => o.put(v, k));
+
+/**
+ * Reads everything and lets fn change it in one step, so an edit made at the same moment can't be lost in between.
+ * fn must not wait for anything. setKV without a value removes the key.
+ */
+export async function change(fn) {
+  const db = await open();
+  return new Promise((ok, no) => {
+    const t = db.transaction(['songs', 'sets', 'kv'], 'readwrite'), kv = t.objectStore('kv');
+    const songs = t.objectStore('songs').getAll(), sets = t.objectStore('sets').getAll(), keys = kv.getAllKeys(), values = kv.getAll();
+    let out;
+    values.onsuccess = () => {
+      const map = new Map(keys.result.map((k, i) => [k, values.result[i]]));
+      const bases = new Map([...map].filter(([k]) => String(k).startsWith('base:')).map(([k, v]) => [k.slice(5), v]));
+      try {
+        out = fn({
+          songs: songs.result, sets: sets.result, kv: map, bases,
+          put: (s, v) => t.objectStore(s).put(v), del: (s, id) => t.objectStore(s).delete(id),
+          setKV: (k, v) => (v === undefined ? kv.delete(k) : kv.put(v, k))
+        });
+      } catch (e) { t.abort(); no(e); }
+    };
+    t.oncomplete = () => ok(out);
+    t.onerror = t.onabort = () => no(t.error);
+  });
+}
 
 export const makeBackup = (songs, sets) => JSON.stringify({ app: 'songbook', version: 1, exported: new Date().toISOString(), songs, sets }, null, 1);
 

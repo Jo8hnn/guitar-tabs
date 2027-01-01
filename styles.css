@@ -213,6 +213,12 @@ dialog .acts.stick { position: sticky; bottom: -24px; margin: 8px -24px -24px; p
 button.quiet { background: none; }
 /* Keep the name box clear of the phone keyboard. */
 @media (max-width: 899px) { dialog:has(input[name=n]) { margin: calc(24px + var(--t)) auto auto; } }
+dialog p + p { margin-top: 12px; }
+dialog form { margin-top: 16px; }
+dialog .err:empty { display: none; }
+dialog .err { margin-top: 10px; }
+dialog .acts.tight { margin-top: 8px; }
+dialog .code { padding: 14px 8px; border-radius: 14px; background: var(--surface); color: var(--text); text-align: center; font: 600 18px/1.4 ui-monospace, Menlo, Consolas, monospace; user-select: all; -webkit-user-select: all; }
 .step { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 6px 0; }
 .step > span { flex: 1; min-width: 0; font-weight: 550; line-height: 1.35; }
 .stepper { flex: none; display: flex; align-items: center; border-radius: 22px; background: var(--surface); }
